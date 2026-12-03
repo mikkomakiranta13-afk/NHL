@@ -10,6 +10,16 @@ from zoneinfo import ZoneInfo
 API = "https://api-web.nhle.com/v1"
 WEEKDAYS = ["maanantai", "tiistai", "keskiviikko", "torstai", "perjantai", "lauantai", "sunnuntai"]
 
+COLORS = {
+    "ANA": "#F47A38", "BOS": "#FFB81C", "BUF": "#2D6FC4", "CGY": "#D2001C", "CAR": "#CC0000",
+    "CHI": "#CF0A2C", "COL": "#8F2D56", "CBJ": "#2D5DA8", "DAL": "#00A36C", "DET": "#CE1126",
+    "EDM": "#FF4C00", "FLA": "#C8102E", "LAK": "#A2AAAD", "MIN": "#1F7A5A", "MTL": "#AF1E2D",
+    "NSH": "#FFB81C", "NJD": "#CE1126", "NYI": "#3A7BD5", "NYR": "#2F63D0", "OTT": "#C52032",
+    "PHI": "#F74902", "PIT": "#FCB514", "SEA": "#5FB8C4", "SJS": "#00868F", "STL": "#2F6FD6",
+    "TBL": "#3A6FD8", "TOR": "#3F6FD1", "UTA": "#6CACE4", "VAN": "#3A8DDE", "VGK": "#B4975A",
+    "WSH": "#C8102E", "WPG": "#3B5B9D",
+}
+
 
 def get(path):
     req = urllib.request.Request(API + path, headers={"User-Agent": "nhl-aamu/1.0"})
@@ -18,7 +28,7 @@ def get(path):
 
 
 def default_date():
-    # Aamulla Suomessa on Yhdysvaltojen itärannikolla vielä yö, joten haetaan eilinen ET-päivä.
+    # Aamulla Suomessa on Yhdysvaltojen itärannikolla vielä yö, joten haetaan edellinen ET-päivä.
     return (datetime.now(ZoneInfo("America/New_York")) - timedelta(hours=8)).strftime("%Y-%m-%d")
 
 
@@ -46,20 +56,30 @@ def period_label(pd):
     return f"{n}. erä"
 
 
-def name_html(name, is_fin):
-    cls = ' class="fin"' if is_fin else ""
-    return f"<span{cls}>{html.escape(name)}</span>"
+def esc(s):
+    return html.escape(str(s))
 
 
-def game_html(g, cache):
+def logo(team, cls="logo"):
+    url = team.get("logo") or f"https://assets.nhle.com/logos/nhl/svg/{team['abbrev']}_light.svg"
+    return f"<img class='{cls}' src='{esc(url)}' alt='{esc(team['abbrev'])}' loading='lazy' onerror=\"this.style.visibility='hidden'\">"
+
+
+def team_name(t):
+    return f"{t.get('placeName', {}).get('default', '')} {t.get('commonName', {}).get('default', t['abbrev'])}".strip()
+
+
+def fin_name(name, is_fin):
+    return f"<span class='fin'>{esc(name)}<i>FIN</i></span>" if is_fin else esc(name)
+
+
+def game_html(g, cache, fin_stats):
     land = get(f"/gamecenter/{g['id']}/landing")
     away, home = land["awayTeam"], land["homeTeam"]
     last = land.get("gameOutcome", {}).get("lastPeriodType", "REG")
-    suffix = {"OT": " (JA)", "SO": " (VL)"}.get(last, "")
+    status = {"OT": "Jatkoajalla", "SO": "Voittomaalikisassa"}.get(last, "Lopputulos")
     fin = finnish_ids(away["abbrev"], cache) | finnish_ids(home["abbrev"], cache)
-
-    def tname(t):
-        return f"{t.get('placeName', {}).get('default', '')} {t.get('commonName', {}).get('default', t['abbrev'])}".strip()
+    ca, ch = COLORS.get(away["abbrev"], "#888"), COLORS.get(home["abbrev"], "#888")
 
     rows = []
     for per in land.get("summary", {}).get("scoring", []):
@@ -67,44 +87,96 @@ def game_html(g, cache):
         for goal in per.get("goals", []):
             scorer = f"{goal.get('firstName', {}).get('default', '')} {goal.get('lastName', {}).get('default', '')}".strip() \
                 or goal.get("name", {}).get("default", "?")
-            assists = [name_html(a["name"]["default"], a.get("playerId") in fin) for a in goal.get("assists", [])]
+            sid = goal.get("playerId")
             ta = goal.get("teamAbbrev")
             ta = ta.get("default") if isinstance(ta, dict) else ta
-            strength = {"pp": " YV", "sh": " AV"}.get(goal.get("strength", "ev"), "")
+            tcolor = COLORS.get(ta, "#888")
+            is_fin = sid in fin
+            if is_fin:
+                s = fin_stats.setdefault(sid, {"name": scorer, "team": ta, "g": 0, "a": 0, "img": goal.get("headshot", "")})
+                s["g"] += 1
+                s["img"] = s["img"] or goal.get("headshot", "")
+            ast_parts = []
+            for a in goal.get("assists", []):
+                aid = a.get("playerId")
+                an = a["name"]["default"]
+                if aid in fin:
+                    s = fin_stats.setdefault(aid, {"name": an, "team": ta, "g": 0, "a": 0, "img": ""})
+                    s["a"] += 1
+                ast_parts.append(fin_name(an, aid in fin))
+            ast = ", ".join(ast_parts) if ast_parts else "<span class='muted'>ei syöttäjiä</span>"
+            tag = {"pp": "YV", "sh": "AV"}.get(goal.get("strength", "ev"), "")
             if goal.get("goalModifier") == "empty-net":
-                strength += " TM"
-            ast = ", ".join(assists) if assists else "<span class='muted'>ei syöttäjiä</span>"
+                tag = (tag + " TM").strip()
+            tag_html = f"<em class='tag'>{tag}</em>" if tag else ""
+            img = goal.get("headshot")
+            face = f"<img class='face' src='{esc(img)}' alt='' loading='lazy' onerror=\"this.style.visibility='hidden'\">" if img else "<span class='face'></span>"
             rows.append(
-                f"<li><span class='t'>{label} {goal.get('timeInPeriod', '')}</span>"
-                f"<span class='tm'>{html.escape(ta or '')}</span>"
-                f"<span class='sc'>{goal.get('awayScore', '')}–{goal.get('homeScore', '')}</span>"
-                f"<span class='who'>{name_html(scorer, goal.get('playerId') in fin)}{html.escape(strength)}"
-                f"<span class='ast'>({ast})</span></span></li>"
+                f"<li class='goal{' finrow' if is_fin else ''}' style='--tc:{tcolor}'>"
+                f"<div class='when'><b>{esc(label)}</b><span>{esc(goal.get('timeInPeriod', ''))}</span></div>"
+                f"{face}"
+                f"<div class='what'><div class='scorer'>{fin_name(scorer, is_fin)}{tag_html}</div>"
+                f"<div class='ast'>Syöttäjät: {ast}</div></div>"
+                f"<div class='running'><span>{esc(ta or '')}</span><b>{goal.get('awayScore', '')}–{goal.get('homeScore', '')}</b></div></li>"
             )
-    goals_html = "<ul class='goals'>" + "".join(rows) + "</ul>" if rows else "<p class='muted'>Ei maaleja.</p>"
-    if last == "SO":
-        goals_html += "<p class='muted'>Ratkesi voittomaalikilpailussa.</p>"
+    goals_html = "<ul class='goals'>" + "".join(rows) + "</ul>" if rows else "<p class='muted pad'>Ei maaleja.</p>"
     return (
-        f"<section class='game'><h2><span>{html.escape(tname(away))} – {html.escape(tname(home))}</span>"
-        f"<span class='res'>{away.get('score', 0)}–{home.get('score', 0)}{suffix}</span></h2>{goals_html}</section>"
+        f"<section class='game' style='--ca:{ca};--ch:{ch}'>"
+        f"<header><div class='team'>{logo(away)}<span>{esc(team_name(away))}</span></div>"
+        f"<div class='score'><div class='num'>{away.get('score', 0)}<span>–</span>{home.get('score', 0)}</div>"
+        f"<div class='status'>{status}</div></div>"
+        f"<div class='team'>{logo(home)}<span>{esc(team_name(home))}</span></div></header>"
+        f"{goals_html}</section>"
     )
 
 
+def summary_html(fin_stats):
+    if not fin_stats:
+        return "<section class='fins'><h2>Suomalaiset yöllä</h2><p class='muted'>Ei suomalaisten maaleja tai syöttöjä.</p></section>"
+    players = sorted(fin_stats.values(), key=lambda p: (-(p["g"] + p["a"]), -p["g"], p["name"]))
+    cards = []
+    for p in players:
+        face = f"<img class='face big' src='{esc(p['img'])}' alt='' onerror=\"this.style.visibility='hidden'\">" if p["img"] else "<span class='face big'></span>"
+        cards.append(
+            f"<div class='pcard' style='--tc:{COLORS.get(p['team'], '#888')}'>{face}"
+            f"<div><b>{esc(p['name'])}</b><span class='muted'>{esc(p['team'] or '')}</span></div>"
+            f"<div class='pts'><strong>{p['g'] + p['a']}</strong><span>{p['g']}+{p['a']}</span></div></div>"
+        )
+    return f"<section class='fins'><h2>Suomalaiset yöllä <small>maalit + syötöt</small></h2><div class='pgrid'>{''.join(cards)}</div></section>"
+
+
 CSS = """
-:root{--bg:#fff;--fg:#1a1a1a;--muted:#6b7280;--line:#e5e7eb;--fin:#0b5fff;--finbg:#e6efff}
-@media(prefers-color-scheme:dark){:root{--bg:#111418;--fg:#e8eaed;--muted:#9aa0a6;--line:#2a2f36;--fin:#6ea2ff;--finbg:#16243f}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,sans-serif}
-main{max-width:760px;margin:0 auto;padding:20px 16px 48px}
-h1{font-size:1.4rem;margin:0 0 4px}.sub{color:var(--muted);margin:0 0 20px}
-.game{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:14px}
-.game h2{display:flex;justify-content:space-between;gap:12px;font-size:1.05rem;margin:0 0 8px}
-.res{font-variant-numeric:tabular-nums;white-space:nowrap}
-.goals{list-style:none;margin:0;padding:0}
-.goals li{display:grid;grid-template-columns:92px 40px 44px 1fr;gap:6px;padding:4px 0;border-top:1px solid var(--line);font-size:.93rem}
-.t,.tm,.sc{color:var(--muted);font-variant-numeric:tabular-nums}.ast{color:var(--muted);margin-left:6px}
-.fin{color:var(--fin);background:var(--finbg);font-weight:600;border-radius:4px;padding:0 4px}
-.muted{color:var(--muted)}.legend{margin:0 0 16px;font-size:.9rem}
-@media(max-width:520px){.goals li{grid-template-columns:78px 36px 1fr}.sc{display:none}}
+:root{--bg:#f4f6fa;--card:#fff;--fg:#14181f;--muted:#6b7280;--line:#e6e9ef;--fin:#0b5fff;--finbg:#e3ecff;--shadow:0 1px 3px rgba(20,30,50,.08)}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--card:#161b22;--fg:#e8eaed;--muted:#9aa0a6;--line:#262d37;--fin:#7aaaff;--finbg:#14264a;--shadow:none}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,sans-serif}
+main{max-width:780px;margin:0 auto;padding:0 14px 56px}
+.top{padding:26px 0 16px}.top h1{font-size:1.6rem;margin:0;letter-spacing:-.02em}
+.sub{color:var(--muted);margin:4px 0 0;font-size:.9rem}.legend{color:var(--muted);font-size:.82rem;margin:10px 0 0}
+.muted{color:var(--muted)}.pad{padding:12px 16px}
+.fin{color:var(--fin);background:var(--finbg);font-weight:600;border-radius:5px;padding:1px 5px;white-space:nowrap}
+.fin i{font-style:normal;font-size:.62em;margin-left:4px;opacity:.75;letter-spacing:.04em}
+.fins{background:linear-gradient(135deg,var(--finbg),var(--card));border:1px solid var(--line);border-radius:14px;padding:14px 16px 16px;margin-bottom:18px;box-shadow:var(--shadow)}
+.fins h2{margin:0 0 10px;font-size:1.05rem}.fins h2 small{color:var(--muted);font-weight:400;margin-left:6px;font-size:.78rem}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.pcard{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--tc);border-radius:10px;padding:8px 10px}
+.pcard>div:nth-child(2){flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.2}
+.pcard b{font-size:.92rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pts{text-align:right;line-height:1.1}.pts strong{display:block;font-size:1.3rem;color:var(--fin)}.pts span{font-size:.72rem;color:var(--muted)}
+.face{width:30px;height:30px;border-radius:50%;background:var(--line);object-fit:cover;flex:none;display:inline-block}.face.big{width:42px;height:42px}
+.game{background:var(--card);border:1px solid var(--line);border-radius:14px;margin-bottom:16px;overflow:hidden;box-shadow:var(--shadow)}
+.game>header{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;padding:16px 12px 14px;background:linear-gradient(90deg,color-mix(in srgb,var(--ca) 22%,transparent),transparent 40%,transparent 60%,color-mix(in srgb,var(--ch) 22%,transparent));border-bottom:3px solid;border-image:linear-gradient(90deg,var(--ca),var(--ch)) 1}
+.team{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;font-size:.85rem;font-weight:600;line-height:1.15}
+.logo{width:56px;height:56px;object-fit:contain}
+.score{text-align:center}.num{font-size:2.2rem;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.num span{color:var(--muted);margin:0 6px;font-weight:400}
+.status{font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.goals{list-style:none;margin:0;padding:4px 0}
+.goal{display:grid;grid-template-columns:62px 30px 1fr auto;align-items:center;gap:10px;padding:8px 14px 8px 11px;border-left:3px solid var(--tc);margin:4px 0}
+.goal+.goal{border-top:1px solid var(--line)}.finrow{background:linear-gradient(90deg,var(--finbg),transparent 70%)}
+.when{display:flex;flex-direction:column;line-height:1.15;font-size:.74rem;color:var(--muted)}.when b{font-size:.78rem;color:var(--fg)}
+.scorer{font-weight:600}.ast{font-size:.8rem;color:var(--muted);margin-top:1px}
+.tag{font-style:normal;font-size:.62rem;font-weight:700;background:var(--line);border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:middle}
+.running{text-align:right;line-height:1.1;font-variant-numeric:tabular-nums}.running span{display:block;font-size:.68rem;color:var(--muted)}.running b{font-size:.95rem}
+@media(max-width:520px){.logo{width:42px;height:42px}.num{font-size:1.8rem}.goal{grid-template-columns:52px 26px 1fr auto;gap:8px}.face{width:26px;height:26px}}
 """
 
 
@@ -115,17 +187,18 @@ def main():
     args = ap.parse_args()
 
     games = [g for g in get(f"/score/{args.date}").get("games", []) if g.get("gameState") in ("OFF", "FINAL")]
-    cache = {}
-    body = "".join(game_html(g, cache) for g in games) or "<p class='muted'>Ei päättyneitä otteluita tälle päivälle.</p>"
+    cache, fin_stats = {}, {}
+    cards = "".join(game_html(g, cache, fin_stats) for g in games) or "<p class='muted'>Ei päättyneitä otteluita tälle päivälle.</p>"
     d = datetime.strptime(args.date, "%Y-%m-%d")
-    title = f"NHL {WEEKDAYS[d.weekday()]} {d.day}.{d.month}.{d.year}"
+    title = f"NHL · {WEEKDAYS[d.weekday()]} {d.day}.{d.month}.{d.year}"
+    now = datetime.now(ZoneInfo("Europe/Helsinki")).strftime("%-d.%-m. klo %H.%M")
     page = (
         f"<!doctype html><html lang='fi'><head><meta charset='utf-8'>"
         f"<meta name='viewport' content='width=device-width,initial-scale=1'><title>{title}</title>"
-        f"<style>{CSS}</style></head><body><main><h1>{title}</h1>"
-        f"<p class='sub'>Edellisen yön ottelut · päivitetty {datetime.now(ZoneInfo('Europe/Helsinki')).strftime('%-d.%-m. klo %H.%M')}</p>"
-        f"<p class='legend'><span class='fin'>Suomalainen pelaaja</span> · YV = ylivoima, AV = alivoima, TM = tyhjä maali</p>"
-        f"{body}</main></body></html>"
+        f"<style>{CSS}</style></head><body><main>"
+        f"<div class='top'><h1>{title}</h1><p class='sub'>Edellisen yön ottelut · päivitetty {now}</p>"
+        f"<p class='legend'><span class='fin'>Suomalainen<i>FIN</i></span> · YV ylivoima · AV alivoima · TM tyhjä maali</p></div>"
+        f"{summary_html(fin_stats)}{cards}</main></body></html>"
     )
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(page)
