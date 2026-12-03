@@ -77,4 +77,4 @@ def game_html(g, cache, fin_stats):
     land = get(f"/gamecenter/{g['id']}/landing")
     away, home = land["awayTeam"], land["homeTeam"]
     last = land.get("gameOutcome", {}).get("lastPeriodType", "REG")
-    status = {"OT":
+        status = "Jatkoajalla" if last == "OT" else "Voittomaalikisassa" if last == "SO" else "Lopputulos"
