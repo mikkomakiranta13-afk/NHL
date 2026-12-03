@@ -47,15 +47,6 @@ def finnish_ids(team_abbrev, cache):
     return cache[team_abbrev]
 
 
-def period_label(pd):
-    t, n = pd.get("periodType"), pd.get("number")
-    if t == "OT":
-        return "JA"
-    if t == "SO":
-        return "VL"
-    return f"{n}. erä"
-
-
 def esc(s):
     return html.escape(str(s))
 
@@ -88,9 +79,14 @@ def game_html(g, cache, stats):
     fin = finnish_ids(away["abbrev"], cache) | finnish_ids(home["abbrev"], cache)
     ca, ch = COLORS.get(away["abbrev"], "#888"), COLORS.get(home["abbrev"], "#888")
 
-    rows = []
+    parts = []
+    ra = rh = 0
     for per in land.get("summary", {}).get("scoring", []):
-        label = period_label(per.get("periodDescriptor", {}))
+        pd = per.get("periodDescriptor", {})
+        if pd.get("periodType") == "SO":
+            continue
+        title = "Jatkoaika" if pd.get("periodType") == "OT" else f"{pd.get('number', '')}. erä"
+        items = []
         for goal in per.get("goals", []):
             scorer = f"{goal.get('firstName', {}).get('default', '')} {goal.get('lastName', {}).get('default', '')}".strip() \
                 or goal.get("name", {}).get("default", "?")
@@ -113,15 +109,21 @@ def game_html(g, cache, stats):
             tag_html = f"<em class='tag'>{tag}</em>" if tag else ""
             img = goal.get("headshot")
             face = f"<img class='face' src='{esc(img)}' alt='' loading='lazy' onerror=\"this.style.visibility='hidden'\">" if img else "<span class='face'></span>"
-            rows.append(
+            if isinstance(goal.get("awayScore"), int) and isinstance(goal.get("homeScore"), int):
+                ra, rh = goal["awayScore"], goal["homeScore"]
+            items.append(
                 f"<li class='goal{' finrow' if is_fin else ''}' style='--tc:{tcolor}'>"
-                f"<div class='when'><b>{esc(label)}</b><span>{esc(goal.get('timeInPeriod', ''))}</span></div>"
+                f"<div class='when'>{esc(goal.get('timeInPeriod', ''))}</div>"
                 f"{face}"
                 f"<div class='what'><div class='scorer'>{fin_name(scorer, is_fin)}{tag_html}</div>"
                 f"<div class='ast'>Syöttäjät: {ast}</div></div>"
                 f"<div class='running'><span>{esc(ta or '')}</span><b>{goal.get('awayScore', '')}–{goal.get('homeScore', '')}</b></div></li>"
             )
-    goals_html = "<ul class='goals'>" + "".join(rows) + "</ul>" if rows else "<p class='muted pad'>Ei maaleja.</p>"
+        body = "<ul class='goals'>" + "".join(items) + "</ul>" if items else "<p class='nogoal'>Ei maaleja</p>"
+        parts.append(
+            f"<div class='period'><div class='per'><b>{esc(title)}</b><span>tilanne {ra}–{rh}</span></div>{body}</div>"
+        )
+    goals_html = "".join(parts) or "<p class='muted pad'>Ei maaleja.</p>"
     return (
         f"<section class='game' style='--ca:{ca};--ch:{ch}'>"
         f"<header><div class='team'>{logo(away)}<span>{esc(team_name(away))}</span></div>"
@@ -173,14 +175,16 @@ main{max-width:780px;margin:0 auto;padding:0 14px 56px}
 .logo{width:56px;height:56px;object-fit:contain}
 .score{text-align:center}.num{font-size:2.2rem;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.num span{color:var(--muted);margin:0 6px;font-weight:400}
 .status{font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
-.goals{list-style:none;margin:0;padding:4px 0}
-.goal{display:grid;grid-template-columns:62px 30px 1fr auto;align-items:center;gap:10px;padding:8px 14px 8px 11px;border-left:3px solid var(--tc);margin:4px 0}
+.goals{list-style:none;margin:0;padding:2px 0}
+.goal{display:grid;grid-template-columns:48px 30px 1fr auto;align-items:center;gap:10px;padding:8px 14px 8px 11px;border-left:3px solid var(--tc);margin:4px 0}
 .goal+.goal{border-top:1px solid var(--line)}.finrow{background:linear-gradient(90deg,var(--finbg),transparent 70%)}
-.when{display:flex;flex-direction:column;line-height:1.15;font-size:.74rem;color:var(--muted)}.when b{font-size:.78rem;color:var(--fg)}
+.when{font-size:.8rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.per{display:flex;justify-content:space-between;align-items:baseline;padding:7px 14px;background:var(--line);font-size:.74rem;text-transform:uppercase;letter-spacing:.07em}.per b{font-size:.8rem;color:var(--fg)}.per span{color:var(--muted);text-transform:none;letter-spacing:0;font-variant-numeric:tabular-nums}
+.nogoal{margin:0;padding:8px 14px;font-size:.85rem;color:var(--muted)}
 .scorer{font-weight:600}.ast{font-size:.8rem;color:var(--muted);margin-top:1px}
 .tag{font-style:normal;font-size:.62rem;font-weight:700;background:var(--line);border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:middle}
 .running{text-align:right;line-height:1.1;font-variant-numeric:tabular-nums}.running span{display:block;font-size:.68rem;color:var(--muted)}.running b{font-size:.95rem}
-@media(max-width:520px){.logo{width:42px;height:42px}.num{font-size:1.8rem}.goal{grid-template-columns:52px 26px 1fr auto;gap:8px}.face{width:26px;height:26px}}
+@media(max-width:520px){.logo{width:42px;height:42px}.num{font-size:1.8rem}.goal{grid-template-columns:44px 26px 1fr auto;gap:8px}.face{width:26px;height:26px}}
 """
 
 
