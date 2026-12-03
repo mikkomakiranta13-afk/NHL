@@ -19,7 +19,7 @@ def get(path):
 
 def default_date():
     # Aamulla Suomessa on Yhdysvaltojen itärannikolla vielä yö, joten haetaan eilinen ET-päivä.
-    return (datetime.now(ZoneInfo("America/New_York")) - timedelta(days=1)).strftime("%Y-%m-%d")
+    return (datetime.now(ZoneInfo("America/New_York")) - timedelta(hours=8)).strftime("%Y-%m-%d")
 
 
 def finnish_ids(team_abbrev, cache):
