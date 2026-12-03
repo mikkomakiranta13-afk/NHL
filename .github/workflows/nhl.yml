@@ -1,7 +1,7 @@
 name: NHL aamunäkymä
 on:
   schedule:
-    - cron: "0 4,5,6 * * *"   # UTC; ajo vain jos Suomessa on 7 tai 8
+    - cron: "0 4,5,6,7,8 * * *"   # UTC; ajo vain jos Suomessa on 7, 8 tai 10
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,7 +19,7 @@ jobs:
       - id: gate
         run: |
           H=$(TZ=Europe/Helsinki date +%H)
-          if [ "${{ github.event_name }}" = "schedule" ] && [ "$H" != "07" ] && [ "$H" != "08" ]; then
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$H" != "07" ] && [ "$H" != "08" ] && [ "$H" != "10" ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
