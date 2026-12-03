@@ -73,7 +73,14 @@ def fin_name(name, is_fin):
     return f"<span class='fin'>{esc(name)}<i>FIN</i></span>" if is_fin else esc(name)
 
 
-def game_html(g, cache, fin_stats):
+def add_point(stats, pid, name, team, kind, is_fin, img=""):
+    s = stats.setdefault(pid, {"id": pid, "name": name, "team": team, "g": 0, "a": 0, "fin": is_fin, "img": img})
+    s[kind] += 1
+    if img and not s["img"]:
+        s["img"] = img
+
+
+def game_html(g, cache, stats):
     land = get(f"/gamecenter/{g['id']}/landing")
     away, home = land["awayTeam"], land["homeTeam"]
     last = land.get("gameOutcome", {}).get("lastPeriodType", "REG")
@@ -92,17 +99,12 @@ def game_html(g, cache, fin_stats):
             ta = ta.get("default") if isinstance(ta, dict) else ta
             tcolor = COLORS.get(ta, "#888")
             is_fin = sid in fin
-            if is_fin:
-                s = fin_stats.setdefault(sid, {"name": scorer, "team": ta, "g": 0, "a": 0, "img": goal.get("headshot", "")})
-                s["g"] += 1
-                s["img"] = s["img"] or goal.get("headshot", "")
+            add_point(stats, sid, scorer, ta, "g", is_fin, goal.get("headshot", ""))
             ast_parts = []
             for a in goal.get("assists", []):
                 aid = a.get("playerId")
                 an = a["name"]["default"]
-                if aid in fin:
-                    s = fin_stats.setdefault(aid, {"name": an, "team": ta, "g": 0, "a": 0, "img": ""})
-                    s["a"] += 1
+                add_point(stats, aid, an, ta, "a", aid in fin)
                 ast_parts.append(fin_name(an, aid in fin))
             ast = ", ".join(ast_parts) if ast_parts else "<span class='muted'>ei syöttäjiä</span>"
             tag = {"pp": "YV", "sh": "AV"}.get(goal.get("strength", "ev"), "")
@@ -130,19 +132,20 @@ def game_html(g, cache, fin_stats):
     )
 
 
-def summary_html(fin_stats):
-    if not fin_stats:
-        return "<section class='fins'><h2>Suomalaiset yöllä</h2><p class='muted'>Ei suomalaisten maaleja tai syöttöjä.</p></section>"
-    players = sorted(fin_stats.values(), key=lambda p: (-(p["g"] + p["a"]), -p["g"], p["name"]))
+def player_box(title, sub, players, empty, cls):
+    if not players:
+        return f"<section class='{cls}'><h2>{title}</h2><p class='muted'>{empty}</p></section>"
+    players = sorted(players, key=lambda p: (-(p["g"] + p["a"]), -p["g"], p["name"]))
     cards = []
     for p in players:
-        face = f"<img class='face big' src='{esc(p['img'])}' alt='' onerror=\"this.style.visibility='hidden'\">" if p["img"] else "<span class='face big'></span>"
+        url = p["img"] or (f"https://assets.nhle.com/mugs/nhl/latest/{p['team']}/{p['id']}.png" if p["team"] else "")
+        face = f"<img class='face big' src='{esc(url)}' alt='' loading='lazy' onerror=\"this.style.visibility='hidden'\">" if url else "<span class='face big'></span>"
         cards.append(
             f"<div class='pcard' style='--tc:{COLORS.get(p['team'], '#888')}'>{face}"
-            f"<div><b>{esc(p['name'])}</b><span class='muted'>{esc(p['team'] or '')}</span></div>"
+            f"<div><b>{fin_name(p['name'], p['fin'])}</b><span class='muted'>{esc(p['team'] or '')}</span></div>"
             f"<div class='pts'><strong>{p['g'] + p['a']}</strong><span>{p['g']}+{p['a']}</span></div></div>"
         )
-    return f"<section class='fins'><h2>Suomalaiset yöllä <small>maalit + syötöt</small></h2><div class='pgrid'>{''.join(cards)}</div></section>"
+    return f"<section class='{cls}'><h2>{title} <small>{sub}</small></h2><div class='pgrid'>{''.join(cards)}</div></section>"
 
 
 CSS = """
@@ -155,8 +158,9 @@ main{max-width:780px;margin:0 auto;padding:0 14px 56px}
 .muted{color:var(--muted)}.pad{padding:12px 16px}
 .fin{color:var(--fin);background:var(--finbg);font-weight:600;border-radius:5px;padding:1px 5px;white-space:nowrap}
 .fin i{font-style:normal;font-size:.62em;margin-left:4px;opacity:.75;letter-spacing:.04em}
-.fins{background:linear-gradient(135deg,var(--finbg),var(--card));border:1px solid var(--line);border-radius:14px;padding:14px 16px 16px;margin-bottom:18px;box-shadow:var(--shadow)}
-.fins h2{margin:0 0 10px;font-size:1.05rem}.fins h2 small{color:var(--muted);font-weight:400;margin-left:6px;font-size:.78rem}
+.fins,.stars{background:linear-gradient(135deg,var(--finbg),var(--card));border:1px solid var(--line);border-radius:14px;padding:14px 16px 16px;margin-bottom:18px;box-shadow:var(--shadow)}
+.fins h2,.stars h2{margin:0 0 10px;font-size:1.05rem}.fins h2 small,.stars h2 small{color:var(--muted);font-weight:400;margin-left:6px;font-size:.78rem}
+.stars{background:var(--card)}
 .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
 .pcard{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--tc);border-radius:10px;padding:8px 10px}
 .pcard>div:nth-child(2){flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.2}
@@ -187,8 +191,13 @@ def main():
     args = ap.parse_args()
 
     games = [g for g in get(f"/score/{args.date}").get("games", []) if g.get("gameState") in ("OFF", "FINAL")]
-    cache, fin_stats = {}, {}
-    cards = "".join(game_html(g, cache, fin_stats) for g in games) or "<p class='muted'>Ei päättyneitä otteluita tälle päivälle.</p>"
+    cache, stats = {}, {}
+    cards = "".join(game_html(g, cache, stats) for g in games) or "<p class='muted'>Ei päättyneitä otteluita tälle päivälle.</p>"
+    allp = list(stats.values())
+    boxes = player_box("Suomalaiset yöllä", "maalit + syötöt", [p for p in allp if p["fin"]],
+                       "Ei suomalaisten maaleja tai syöttöjä.", "fins")
+    boxes += player_box("Yön tehomiehet", "vähintään 3 pistettä", [p for p in allp if p["g"] + p["a"] >= 3],
+                        "Kukaan ei tehnyt 3 pistettä.", "stars")
     d = datetime.strptime(args.date, "%Y-%m-%d")
     title = f"NHL · {WEEKDAYS[d.weekday()]} {d.day}.{d.month}.{d.year}"
     now = datetime.now(ZoneInfo("Europe/Helsinki")).strftime("%-d.%-m. klo %H.%M")
@@ -198,7 +207,7 @@ def main():
         f"<style>{CSS}</style></head><body><main>"
         f"<div class='top'><h1>{title}</h1><p class='sub'>Edellisen yön ottelut · päivitetty {now}</p>"
         f"<p class='legend'><span class='fin'>Suomalainen<i>FIN</i></span> · YV ylivoima · AV alivoima · TM tyhjä maali</p></div>"
-        f"{summary_html(fin_stats)}{cards}</main></body></html>"
+        f"{boxes}{cards}</main></body></html>"
     )
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(page)
