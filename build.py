@@ -225,7 +225,40 @@ def game_html(g, cache, stats, shutouts):
     )
 
 
-def player_box(title, sub, players, empty, cls):
+def season_html(season, p):
+    st = (season or {}).get(p["id"])
+    if not st:
+        return ""
+    gp = f" · {st['gamesPlayed']} ott." if st.get("gamesPlayed") is not None else ""
+    return f"<span class='season'>Kausi: <b>{st['points']} p</b> ({st.get('goals', 0)}+{st.get('assists', 0)}){gp}</span>"
+
+
+def load_season(players):
+    """Kauden pisteet pelaajille: ensin joukkueen kausitilastot (yksi haku/joukkue), tarvittaessa pelaajakohtainen haku."""
+    teams, result = {}, {}
+    for p in players:
+        if p["id"] in result:
+            continue
+        t = p["team"]
+        if t and t not in teams:
+            try:
+                data = get(f"/club-stats/{t}/now")
+                teams[t] = {x["playerId"]: x for x in data.get("skaters", [])}
+            except Exception as e:
+                print(f"Varoitus: kausitilastoja ei saatu joukkueelle {t}: {e}")
+                teams[t] = {}
+        st = teams.get(t, {}).get(p["id"])
+        if st is None:
+            try:
+                st = get(f"/player/{p['id']}/landing").get("featuredStats", {}).get("regularSeason", {}).get("subSeason")
+            except Exception as e:
+                print(f"Varoitus: kausitilastoja ei saatu pelaajalle {p['name']}: {e}")
+        if st and st.get("points") is not None:
+            result[p["id"]] = st
+    return result
+
+
+def player_box(title, sub, players, empty, cls, season=None):
     if not players:
         return f"<section class='{cls}'><h2>{title}</h2><p class='muted'>{empty}</p></section>"
     players = sorted(players, key=lambda p: (-(p["g"] + p["a"]), -p["g"], p["name"]))
@@ -235,7 +268,7 @@ def player_box(title, sub, players, empty, cls):
         face = f"<img class='face big' src='{esc(url)}' alt='' loading='lazy' onerror=\"this.style.visibility='hidden'\">" if url else "<span class='face big'></span>"
         cards.append(
             f"<div class='pcard' style='--tc:{COLORS.get(p['team'], '#888')}'>{face}"
-            f"<div><b>{fin_name(p['name'], p['fin'])}</b><span class='muted'>{esc(p['team'] or '')}</span></div>"
+            f"<div><b>{fin_name(p['name'], p['fin'])}</b><span class='muted'>{esc(p['team'] or '')}</span>{season_html(season, p)}</div>"
             f"<div class='pts'><strong>{p['g'] + p['a']}</strong><span>{p['g']}+{p['a']}</span></div></div>"
         )
     return f"<section class='{cls}'><h2>{title} <small>{sub}</small></h2><div class='pgrid'>{''.join(cards)}</div></section>"
@@ -273,6 +306,7 @@ main{max-width:780px;margin:0 auto;padding:0 14px 56px}
 .pcard{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--tc);border-radius:10px;padding:8px 10px}
 .pcard>div:nth-child(2){flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.2}
 .pcard b{font-size:.92rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.season{font-size:.74rem;color:var(--muted);margin-top:2px}.season b{color:var(--fg);font-size:.74rem;overflow:visible}
 .pts{text-align:right;line-height:1.1}.pts strong{display:block;font-size:1.3rem;color:var(--fin)}.pts span{font-size:.72rem;color:var(--muted)}
 .face{width:30px;height:30px;border-radius:50%;background:var(--line);object-fit:cover;flex:none;display:inline-block}.face.big{width:42px;height:42px}
 .game{background:var(--card);border:1px solid var(--line);border-radius:14px;margin-bottom:16px;overflow:hidden;box-shadow:var(--shadow)}
@@ -311,10 +345,13 @@ def main():
     cache, stats, shutouts = {}, {}, []
     cards = "".join(game_html(g, cache, stats, shutouts) for g in games) or "<p class='muted'>Ei pelattuja otteluita tälle päivälle.</p>"
     allp = list(stats.values())
-    boxes = player_box("Suomalaiset yöllä", "maalit + syötöt", [p for p in allp if p["fin"]],
-                       "Ei suomalaisten maaleja tai syöttöjä.", "fins")
-    boxes += player_box("Yön tehomiehet", "vähintään 3 pistettä", [p for p in allp if p["g"] + p["a"] >= 3],
-                        "Kukaan ei tehnyt 3 pistettä.", "stars")
+    fin_players = [p for p in allp if p["fin"]]
+    star_players = [p for p in allp if p["g"] + p["a"] >= 3]
+    season = load_season(fin_players + star_players)
+    boxes = player_box("Suomalaiset yöllä", "maalit + syötöt", fin_players,
+                       "Ei suomalaisten maaleja tai syöttöjä.", "fins", season)
+    boxes += player_box("Yön tehomiehet", "vähintään 3 pistettä", star_players,
+                        "Kukaan ei tehnyt 3 pistettä.", "stars", season)
     boxes += goalie_box(shutouts)
     d = datetime.strptime(args.date, "%Y-%m-%d")
     title = f"NHL · {WEEKDAYS[d.weekday()]} {d.day}.{d.month}.{d.year}"
