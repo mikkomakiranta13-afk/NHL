@@ -71,13 +71,104 @@ def add_point(stats, pid, name, team, kind, is_fin, img=""):
         s["img"] = img
 
 
-def game_html(g, cache, stats):
+def goalie_stats(gl):
+    sa, ga, sv = gl.get("shotsAgainst"), gl.get("goalsAgainst", 0) or 0, gl.get("saves")
+    if (sa is None or sv is None) and gl.get("saveShotsAgainst"):
+        try:
+            sv, sa = [int(x) for x in gl["saveShotsAgainst"].split("/")]
+        except ValueError:
+            pass
+    if sv is None and sa is not None:
+        sv = sa - ga
+    return sv, sa, ga
+
+
+def pct_text(sv, sa):
+    return f"{sv / sa * 100:.1f}".replace(".", ",") + " %" if sa else "–"
+
+
+def shot_counts(pbp):
+    """Laukaukset maalia kohti ja laukausyritykset (maali + torjuttu + ohi + blokattu) joukkueittain."""
+    team_of = {r["playerId"]: r["teamId"] for r in pbp.get("rosterSpots", [])}
+    sog, att = {}, {}
+    for p in pbp.get("plays", []):
+        kind = p.get("typeDescKey")
+        if kind not in ("goal", "shot-on-goal", "missed-shot", "blocked-shot"):
+            continue
+        if p.get("periodDescriptor", {}).get("periodType") == "SO":
+            continue
+        d = p.get("details", {})
+        pid = d.get("scoringPlayerId") if kind == "goal" else d.get("shootingPlayerId")
+        tid = team_of.get(pid)
+        if tid is None:
+            continue
+        att[tid] = att.get(tid, 0) + 1
+        if kind in ("goal", "shot-on-goal"):
+            sog[tid] = sog.get(tid, 0) + 1
+    return sog, att
+
+
+def extras_html(gid, away, home, last, fin, shutouts, final=True):
+    """Maalivahtien torjunnat ja laukaustilastot ottelun tulosriviä alle; kerää myös nollapelit."""
+    try:
+        box = get(f"/gamecenter/{gid}/boxscore")
+        pbp = get(f"/gamecenter/{gid}/play-by-play")
+    except Exception as e:
+        print(f"Varoitus: lisätilastoja ei saatu ottelulle {gid}: {e}")
+        return ""
+    sides = {}
+    for key, team, opp in (("awayTeam", away, home), ("homeTeam", home, away)):
+        lines = []
+        for gl in box.get("playerByGameStats", {}).get(key, {}).get("goalies", []):
+            if gl.get("toi") in (None, "", "00:00"):
+                continue
+            sv, sa, ga = goalie_stats(gl)
+            if sv is None or sa is None:
+                continue
+            name = gl.get("name", {}).get("default", "?")
+            is_fin = gl.get("playerId") in fin
+            lines.append(f"<span class='gl'>{fin_name(name, is_fin)} <b>{sv}/{sa}</b> <i>{pct_text(sv, sa)}</i></span>")
+            sides.setdefault(key, []).append((gl, sv, sa, ga, name, is_fin))
+        sides[key + "_html"] = "".join(lines) or "<span class='muted'>–</span>"
+        played = sides.get(key, [])
+        if final and last != "SO" and opp.get("score") == 0 and len(played) == 1:
+            gl, sv, sa, ga, name, is_fin = played[0]
+            if ga == 0:
+                shutouts.append({"id": gl.get("playerId"), "name": name, "team": team["abbrev"], "sv": sv, "sa": sa, "fin": is_fin})
+    sog, att = shot_counts(pbp)
+    ai, hi = away.get("id"), home.get("id")
+    return (
+        "<div class='gstats'>"
+        f"<div class='l'>{sides.get('awayTeam_html', '')}</div><div class='lab'>Torjunnat</div><div class='r'>{sides.get('homeTeam_html', '')}</div>"
+        f"<div class='l'><b>{sog.get(ai, 0)}</b></div><div class='lab'>Laukaukset maalia kohti</div><div class='r'><b>{sog.get(hi, 0)}</b></div>"
+        f"<div class='l'><b>{att.get(ai, 0)}</b></div><div class='lab'>Laukausyritykset</div><div class='r'><b>{att.get(hi, 0)}</b></div>"
+        "</div>"
+    )
+
+
+def live_text(land):
+    pd = land.get("periodDescriptor", {})
+    ptype, n = pd.get("periodType"), pd.get("number")
+    name = "Jatkoaika" if ptype == "OT" else "Voittomaalikisa" if ptype == "SO" else f"{n}. erä"
+    clock = land.get("clock", {})
+    if clock.get("inIntermission"):
+        return f"erätauko ({name} päättynyt)"
+    left = clock.get("timeRemaining")
+    return f"{name} · {left} jäljellä" if left else name
+
+
+def game_html(g, cache, stats, shutouts):
     land = get(f"/gamecenter/{g['id']}/landing")
     away, home = land["awayTeam"], land["homeTeam"]
     last = land.get("gameOutcome", {}).get("lastPeriodType", "REG")
-    status = {"OT": "Jatkoajalla", "SO": "Voittomaalikisassa"}.get(last, "Lopputulos")
+    is_live = (land.get("gameState") or g.get("gameState")) in ("LIVE", "CRIT")
+    if is_live:
+        status = f"<span class='live'>Käynnissä</span> · {esc(live_text(land))}"
+    else:
+        status = {"OT": "Jatkoajalla", "SO": "Voittomaalikisassa"}.get(last, "Lopputulos")
     fin = finnish_ids(away["abbrev"], cache) | finnish_ids(home["abbrev"], cache)
     ca, ch = COLORS.get(away["abbrev"], "#888"), COLORS.get(home["abbrev"], "#888")
+    extras = extras_html(g["id"], away, home, last, fin, shutouts, final=not is_live)
 
     parts = []
     ra = rh = 0
@@ -125,12 +216,12 @@ def game_html(g, cache, stats):
         )
     goals_html = "".join(parts) or "<p class='muted pad'>Ei maaleja.</p>"
     return (
-        f"<section class='game' style='--ca:{ca};--ch:{ch}'>"
+        f"<section class='game{' islive' if is_live else ''}' style='--ca:{ca};--ch:{ch}'>"
         f"<header><div class='team'>{logo(away)}<span>{esc(team_name(away))}</span></div>"
         f"<div class='score'><div class='num'>{away.get('score', 0)}<span>–</span>{home.get('score', 0)}</div>"
         f"<div class='status'>{status}</div></div>"
         f"<div class='team'>{logo(home)}<span>{esc(team_name(home))}</span></div></header>"
-        f"{goals_html}</section>"
+        f"{extras}{goals_html}</section>"
     )
 
 
@@ -148,6 +239,21 @@ def player_box(title, sub, players, empty, cls):
             f"<div class='pts'><strong>{p['g'] + p['a']}</strong><span>{p['g']}+{p['a']}</span></div></div>"
         )
     return f"<section class='{cls}'><h2>{title} <small>{sub}</small></h2><div class='pgrid'>{''.join(cards)}</div></section>"
+
+
+def goalie_box(shutouts):
+    if not shutouts:
+        return "<section class='stars'><h2>Nollapelit</h2><p class='muted'>Ei nollapelejä.</p></section>"
+    cards = []
+    for p in sorted(shutouts, key=lambda p: (-p["sv"], p["name"])):
+        url = f"https://assets.nhle.com/mugs/nhl/latest/{p['team']}/{p['id']}.png"
+        cards.append(
+            f"<div class='pcard' style='--tc:{COLORS.get(p['team'], '#888')}'>"
+            f"<img class='face big' src='{esc(url)}' alt='' loading='lazy' onerror=\"this.style.visibility='hidden'\">"
+            f"<div><b>{fin_name(p['name'], p['fin'])}</b><span class='muted'>{esc(p['team'])} · {pct_text(p['sv'], p['sa'])}</span></div>"
+            f"<div class='pts'><strong>{p['sv']}</strong><span>torjuntaa</span></div></div>"
+        )
+    return f"<section class='stars'><h2>Nollapelit <small>maalivahdit ja torjunnat</small></h2><div class='pgrid'>{''.join(cards)}</div></section>"
 
 
 CSS = """
@@ -174,7 +280,12 @@ main{max-width:780px;margin:0 auto;padding:0 14px 56px}
 .team{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;font-size:.85rem;font-weight:600;line-height:1.15}
 .logo{width:56px;height:56px;object-fit:contain}
 .score{text-align:center}.num{font-size:2.2rem;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.num span{color:var(--muted);margin:0 6px;font-weight:400}
+.live{color:#e5484d;font-weight:700}.live::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#e5484d;margin-right:5px;vertical-align:middle;animation:blink 1.4s infinite}
+@keyframes blink{50%{opacity:.25}}.islive{border-color:#e5484d55}
 .status{font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.gstats{display:grid;grid-template-columns:1fr auto 1fr;gap:5px 10px;padding:10px 14px;border-bottom:1px solid var(--line);font-size:.84rem;align-items:start}
+.gstats .l{text-align:left}.gstats .r{text-align:right}.gstats .lab{color:var(--muted);font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;text-align:center;padding-top:2px}
+.gstats b{font-variant-numeric:tabular-nums}.gstats .gl{display:block}.gstats i{font-style:normal;color:var(--muted);font-size:.78rem}
 .goals{list-style:none;margin:0;padding:2px 0}
 .goal{display:grid;grid-template-columns:48px 30px 1fr auto;align-items:center;gap:10px;padding:8px 14px 8px 11px;border-left:3px solid var(--tc);margin:4px 0}
 .goal+.goal{border-top:1px solid var(--line)}.finrow{background:linear-gradient(90deg,var(--finbg),transparent 70%)}
@@ -194,14 +305,17 @@ def main():
     ap.add_argument("--out", default="index.html")
     args = ap.parse_args()
 
-    games = [g for g in get(f"/score/{args.date}").get("games", []) if g.get("gameState") in ("OFF", "FINAL")]
-    cache, stats = {}, {}
-    cards = "".join(game_html(g, cache, stats) for g in games) or "<p class='muted'>Ei päättyneitä otteluita tälle päivälle.</p>"
+    live_states = ("LIVE", "CRIT")
+    games = [g for g in get(f"/score/{args.date}").get("games", []) if g.get("gameState") in live_states + ("OFF", "FINAL")]
+    games.sort(key=lambda g: 0 if g.get("gameState") in live_states else 1)  # käynnissä olevat ensin
+    cache, stats, shutouts = {}, {}, []
+    cards = "".join(game_html(g, cache, stats, shutouts) for g in games) or "<p class='muted'>Ei pelattuja otteluita tälle päivälle.</p>"
     allp = list(stats.values())
     boxes = player_box("Suomalaiset yöllä", "maalit + syötöt", [p for p in allp if p["fin"]],
                        "Ei suomalaisten maaleja tai syöttöjä.", "fins")
     boxes += player_box("Yön tehomiehet", "vähintään 3 pistettä", [p for p in allp if p["g"] + p["a"] >= 3],
                         "Kukaan ei tehnyt 3 pistettä.", "stars")
+    boxes += goalie_box(shutouts)
     d = datetime.strptime(args.date, "%Y-%m-%d")
     title = f"NHL · {WEEKDAYS[d.weekday()]} {d.day}.{d.month}.{d.year}"
     now = datetime.now(ZoneInfo("Europe/Helsinki")).strftime("%-d.%-m. klo %H.%M")
@@ -210,7 +324,7 @@ def main():
         f"<meta name='viewport' content='width=device-width,initial-scale=1'><title>{title}</title>"
         f"<style>{CSS}</style></head><body><main>"
         f"<div class='top'><h1>{title}</h1><p class='sub'>Edellisen yön ottelut · päivitetty {now}</p>"
-        f"<p class='legend'><span class='fin'>Suomalainen<i>FIN</i></span> · YV ylivoima · AV alivoima · TM tyhjä maali</p></div>"
+        f"<p class='legend'><span class='fin'>Suomalainen<i>FIN</i></span> · YV ylivoima · AV alivoima · TM tyhjä maali · <span class='live'>Käynnissä</span> = ottelu kesken</p></div>"
         f"{boxes}{cards}</main></body></html>"
     )
     with open(args.out, "w", encoding="utf-8") as f:
