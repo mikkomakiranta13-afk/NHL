@@ -231,12 +231,17 @@ def game_html(g, cache, stats, shutouts, results):
     away_score = esc(away.get("score", 0))
     home_score = esc(home.get("score", 0))
     results.append(
-        "<div class='gstats'>"
-        f"<div class='l'><b>{esc(away['abbrev'])}</b></div>"
-        "<div style='text-align:center'>"
+        "<div class='gstats result-row'>"
+        "<div class='result-team'>"
+        f"{logo(away, 'result-logo')}<b>{esc(away['abbrev'])}</b>"
+        "</div>"
+        "<div class='result-score'>"
         f"<b>{away_score}–{home_score}</b>"
-        f"<div class='status'>{result_status}</div></div>"
-        f"<div class='r'><b>{esc(home['abbrev'])}</b></div>"
+        f"<div class='status'>{result_status}</div>"
+        "</div>"
+        "<div class='result-team result-home'>"
+        f"<b>{esc(home['abbrev'])}</b>{logo(home, 'result-logo')}"
+        "</div>"
         "</div>"
     )
 
@@ -461,6 +466,13 @@ main{max-width:780px;margin:0 auto;padding:0 14px 56px}
 .tag{font-style:normal;font-size:.62rem;font-weight:700;background:var(--line);border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:middle}
 .running{text-align:right;line-height:1.1;font-variant-numeric:tabular-nums}.running span{display:block;font-size:.68rem;color:var(--muted)}.running b{font-size:.95rem}
 @media(max-width:520px){.logo{width:42px;height:42px}.num{font-size:1.8rem}.goal{grid-template-columns:44px 26px 1fr auto;gap:8px}.face{width:26px;height:26px}}
+.result-row{align-items:center;padding:8px 0}
+.result-row:last-child{border-bottom:0}
+.result-team{display:flex;align-items:center;gap:6px}
+.result-home{justify-content:flex-end}
+.result-logo{width:28px;height:28px;object-fit:contain;flex:none}
+.result-score{text-align:center}
+@media(max-width:420px){.result-logo{width:22px;height:22px}}
 """
 
 
