@@ -157,7 +157,7 @@ def live_text(land):
     return f"{name} · {left} jäljellä" if left else name
 
 
-def game_html(g, cache, stats, shutouts):
+def game_html(g, cache, stats, shutouts, results):
     land = get(f"/gamecenter/{g['id']}/landing")
     away, home = land["awayTeam"], land["homeTeam"]
     last = land.get("gameOutcome", {}).get("lastPeriodType", "REG")
