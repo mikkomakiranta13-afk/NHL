@@ -1,35 +1,49 @@
 #!/usr/bin/env python3
 """Hakee edellisen yön NHL-ottelut ja tekee niistä index.html:n.
+
 Suomalaiset pelaajat tunnistetaan joukkueiden rosterien birthCountry-kentästä (FIN).
 Käyttö: python build.py [--date YYYY-MM-DD] [--out index.html]
 """
-import argparse, html, json, urllib.request
+
+import argparse
+import html
+import json
+import urllib.request
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+
 API = "https://api-web.nhle.com/v1"
-WEEKDAYS = ["maanantai", "tiistai", "keskiviikko", "torstai", "perjantai", "lauantai", "sunnuntai"]
+WEEKDAYS = [
+    "maanantai", "tiistai", "keskiviikko", "torstai",
+    "perjantai", "lauantai", "sunnuntai",
+]
 
 COLORS = {
-    "ANA": "#F47A38", "BOS": "#FFB81C", "BUF": "#2D6FC4", "CGY": "#D2001C", "CAR": "#CC0000",
-    "CHI": "#CF0A2C", "COL": "#8F2D56", "CBJ": "#2D5DA8", "DAL": "#00A36C", "DET": "#CE1126",
-    "EDM": "#FF4C00", "FLA": "#C8102E", "LAK": "#A2AAAD", "MIN": "#1F7A5A", "MTL": "#AF1E2D",
-    "NSH": "#FFB81C", "NJD": "#CE1126", "NYI": "#3A7BD5", "NYR": "#2F63D0", "OTT": "#C52032",
-    "PHI": "#F74902", "PIT": "#FCB514", "SEA": "#5FB8C4", "SJS": "#00868F", "STL": "#2F6FD6",
-    "TBL": "#3A6FD8", "TOR": "#3F6FD1", "UTA": "#6CACE4", "VAN": "#3A8DDE", "VGK": "#B4975A",
-    "WSH": "#C8102E", "WPG": "#3B5B9D",
+    "ANA": "#F47A38", "BOS": "#FFB81C", "BUF": "#2D6FC4", "CGY": "#D2001C",
+    "CAR": "#CC0000", "CHI": "#CF0A2C", "COL": "#8F2D56", "CBJ": "#2D5DA8",
+    "DAL": "#00A36C", "DET": "#CE1126", "EDM": "#FF4C00", "FLA": "#C8102E",
+    "LAK": "#A2AAAD", "MIN": "#1F7A5A", "MTL": "#AF1E2D", "NSH": "#FFB81C",
+    "NJD": "#CE1126", "NYI": "#3A7BD5", "NYR": "#2F63D0", "OTT": "#C52032",
+    "PHI": "#F74902", "PIT": "#FCB514", "SEA": "#5FB8C4", "SJS": "#00868F",
+    "STL": "#2F6FD6", "TBL": "#3A6FD8", "TOR": "#3F6FD1", "UTA": "#6CACE4",
+    "VAN": "#3A8DDE", "VGK": "#B4975A", "WSH": "#C8102E", "WPG": "#3B5B9D",
 }
 
 
 def get(path):
-    req = urllib.request.Request(API + path, headers={"User-Agent": "nhl-aamu/1.0"})
+    req = urllib.request.Request(
+        API + path, headers={"User-Agent": "nhl-aamu/1.0"}
+    )
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.load(r)
 
 
 def default_date():
-    # Aamulla Suomessa on Yhdysvaltojen itärannikolla vielä yö, joten haetaan edellinen ET-päivä.
-    return (datetime.now(ZoneInfo("America/New_York")) - timedelta(hours=8)).strftime("%Y-%m-%d")
+    # Säilytetään alkuperäinen ottelupäivän valinta.
+    return (
+        datetime.now(ZoneInfo("America/New_York")) - timedelta(hours=8)
+    ).strftime("%Y-%m-%d")
 
 
 def finnish_ids(team_abbrev, cache):
@@ -52,12 +66,19 @@ def esc(s):
 
 
 def logo(team, cls="logo"):
-    url = team.get("logo") or f"https://assets.nhle.com/logos/nhl/svg/{team['abbrev']}_light.svg"
-    return f"<img class='{cls}' src='{esc(url)}' alt='{esc(team['abbrev'])}' loading='lazy' onerror=\"this.style.visibility='hidden'\">"
+    url = team.get("logo") or (
+        f"https://assets.nhle.com/logos/nhl/svg/{team['abbrev']}_light.svg"
+    )
+    return (
+        f"<img class='{cls}' src='{esc(url)}' alt='{esc(team['abbrev'])}' "
+        "loading='lazy' onerror=\"this.style.visibility='hidden'\">"
+    )
 
 
 def team_name(t):
-    return f"{t.get('placeName', {}).get('default', '')} {t.get('commonName', {}).get('default', t['abbrev'])}".strip()
+    place = t.get("placeName", {}).get("default", "")
+    common = t.get("commonName", {}).get("default", t["abbrev"])
+    return f"{place} {common}".strip()
 
 
 def fin_name(name, is_fin):
@@ -65,14 +86,20 @@ def fin_name(name, is_fin):
 
 
 def add_point(stats, pid, name, team, kind, is_fin, img=""):
-    s = stats.setdefault(pid, {"id": pid, "name": name, "team": team, "g": 0, "a": 0, "fin": is_fin, "img": img})
+    s = stats.setdefault(
+        pid,
+        {"id": pid, "name": name, "team": team, "g": 0, "a": 0,
+         "fin": is_fin, "img": img},
+    )
     s[kind] += 1
     if img and not s["img"]:
         s["img"] = img
 
 
 def goalie_stats(gl):
-    sa, ga, sv = gl.get("shotsAgainst"), gl.get("goalsAgainst", 0) or 0, gl.get("saves")
+    sa = gl.get("shotsAgainst")
+    ga = gl.get("goalsAgainst", 0) or 0
+    sv = gl.get("saves")
     if (sa is None or sv is None) and gl.get("saveShotsAgainst"):
         try:
             sv, sa = [int(x) for x in gl["saveShotsAgainst"].split("/")]
@@ -88,7 +115,7 @@ def pct_text(sv, sa):
 
 
 def shot_counts(pbp):
-    """Laukaukset maalia kohti ja laukausyritykset (maali + torjuttu + ohi + blokattu) joukkueittain."""
+    """Laukaukset maalia kohti ja laukausyritykset joukkueittain."""
     team_of = {r["playerId"]: r["teamId"] for r in pbp.get("rosterSpots", [])}
     sog, att = {}, {}
     for p in pbp.get("plays", []):
@@ -109,13 +136,14 @@ def shot_counts(pbp):
 
 
 def extras_html(gid, away, home, last, fin, shutouts, final=True):
-    """Maalivahtien torjunnat ja laukaustilastot ottelun tulosriviä alle; kerää myös nollapelit."""
+    """Näyttää torjunnat ja laukaustilastot sekä kerää nollapelit."""
     try:
         box = get(f"/gamecenter/{gid}/boxscore")
         pbp = get(f"/gamecenter/{gid}/play-by-play")
     except Exception as e:
         print(f"Varoitus: lisätilastoja ei saatu ottelulle {gid}: {e}")
         return ""
+
     sides = {}
     for key, team, opp in (("awayTeam", away, home), ("homeTeam", home, away)):
         lines = []
@@ -127,21 +155,35 @@ def extras_html(gid, away, home, last, fin, shutouts, final=True):
                 continue
             name = gl.get("name", {}).get("default", "?")
             is_fin = gl.get("playerId") in fin
-            lines.append(f"<span class='gl'>{fin_name(name, is_fin)} <b>{sv}/{sa}</b> <i>{pct_text(sv, sa)}</i></span>")
+            lines.append(
+                f"<span class='gl'>{fin_name(name, is_fin)} "
+                f"<b>{sv}/{sa}</b> <i>{pct_text(sv, sa)}</i></span>"
+            )
             sides.setdefault(key, []).append((gl, sv, sa, ga, name, is_fin))
         sides[key + "_html"] = "".join(lines) or "<span class='muted'>–</span>"
+
         played = sides.get(key, [])
         if final and last != "SO" and opp.get("score") == 0 and len(played) == 1:
             gl, sv, sa, ga, name, is_fin = played[0]
             if ga == 0:
-                shutouts.append({"id": gl.get("playerId"), "name": name, "team": team["abbrev"], "sv": sv, "sa": sa, "fin": is_fin})
+                shutouts.append({
+                    "id": gl.get("playerId"), "name": name, "team": team["abbrev"],
+                    "sv": sv, "sa": sa, "fin": is_fin,
+                })
+
     sog, att = shot_counts(pbp)
     ai, hi = away.get("id"), home.get("id")
     return (
         "<div class='gstats'>"
-        f"<div class='l'>{sides.get('awayTeam_html', '')}</div><div class='lab'>Torjunnat</div><div class='r'>{sides.get('homeTeam_html', '')}</div>"
-        f"<div class='l'><b>{sog.get(ai, 0)}</b></div><div class='lab'>Laukaukset maalia kohti</div><div class='r'><b>{sog.get(hi, 0)}</b></div>"
-        f"<div class='l'><b>{att.get(ai, 0)}</b></div><div class='lab'>Laukausyritykset</div><div class='r'><b>{att.get(hi, 0)}</b></div>"
+        f"<div class='l'>{sides.get('awayTeam_html', '')}</div>"
+        "<div class='lab'>Torjunnat</div>"
+        f"<div class='r'>{sides.get('homeTeam_html', '')}</div>"
+        f"<div class='l'><b>{sog.get(ai, 0)}</b></div>"
+        "<div class='lab'>Laukaukset maalia kohti</div>"
+        f"<div class='r'><b>{sog.get(hi, 0)}</b></div>"
+        f"<div class='l'><b>{att.get(ai, 0)}</b></div>"
+        "<div class='lab'>Laukausyritykset</div>"
+        f"<div class='r'><b>{att.get(hi, 0)}</b></div>"
         "</div>"
     )
 
@@ -149,12 +191,21 @@ def extras_html(gid, away, home, last, fin, shutouts, final=True):
 def live_text(land):
     pd = land.get("periodDescriptor", {})
     ptype, n = pd.get("periodType"), pd.get("number")
-    name = "Jatkoaika" if ptype == "OT" else "Voittomaalikisa" if ptype == "SO" else f"{n}. erä"
+    if ptype == "OT":
+        name = "Jatkoaika"
+    elif ptype == "SO":
+        name = "Voittomaalikisa"
+    else:
+        name = f"{n}. erä" if n is not None else ""
+
     clock = land.get("clock", {})
     if clock.get("inIntermission"):
-        return f"erätauko ({name} päättynyt)"
+        return f"erätauko ({name} päättynyt)" if name else "erätauko"
+
     left = clock.get("timeRemaining")
-    return f"{name} · {left} jäljellä" if left else name
+    if name and left:
+        return f"{name} · {left} jäljellä"
+    return name or (f"{left} jäljellä" if left else "")
 
 
 def game_html(g, cache, stats, shutouts, results):
@@ -163,11 +214,35 @@ def game_html(g, cache, stats, shutouts, results):
     last = land.get("gameOutcome", {}).get("lastPeriodType", "REG")
     is_live = (land.get("gameState") or g.get("gameState")) in ("LIVE", "CRIT")
     if is_live:
-        status = f"<span class='live'>Käynnissä</span> · {esc(live_text(land))}"
+        status = "<span class='live'>Käynnissä</span>"
+        detail = live_text(land)
+        if detail:
+            status += f" · {esc(detail)}"
     else:
-        status = {"OT": "Jatkoajalla", "SO": "Voittomaalikisassa"}.get(last, "Lopputulos")
+        status = {"OT": "Jatkoajalla", "SO": "Voittomaalikisassa"}.get(
+            last, "Lopputulos"
+        )
+
+    result_status = status if is_live else {
+        "OT": "Lopputulos · jatkoaika",
+        "SO": "Lopputulos · voittomaalikisa",
+    }.get(last, "Lopputulos")
+
+    away_score = esc(away.get("score", 0))
+    home_score = esc(home.get("score", 0))
+    results.append(
+        "<div class='gstats'>"
+        f"<div class='l'><b>{esc(away['abbrev'])}</b></div>"
+        "<div style='text-align:center'>"
+        f"<b>{away_score}–{home_score}</b>"
+        f"<div class='status'>{result_status}</div></div>"
+        f"<div class='r'><b>{esc(home['abbrev'])}</b></div>"
+        "</div>"
+    )
+
     fin = finnish_ids(away["abbrev"], cache) | finnish_ids(home["abbrev"], cache)
-    ca, ch = COLORS.get(away["abbrev"], "#888"), COLORS.get(home["abbrev"], "#888")
+    ca = COLORS.get(away["abbrev"], "#888")
+    ch = COLORS.get(home["abbrev"], "#888")
     extras = extras_html(g["id"], away, home, last, fin, shutouts, final=not is_live)
 
     parts = []
@@ -176,49 +251,77 @@ def game_html(g, cache, stats, shutouts, results):
         pd = per.get("periodDescriptor", {})
         if pd.get("periodType") == "SO":
             continue
-        title = "Jatkoaika" if pd.get("periodType") == "OT" else f"{pd.get('number', '')}. erä"
+        title = (
+            "Jatkoaika" if pd.get("periodType") == "OT"
+            else f"{pd.get('number', '')}. erä"
+        )
         items = []
         for goal in per.get("goals", []):
-            scorer = f"{goal.get('firstName', {}).get('default', '')} {goal.get('lastName', {}).get('default', '')}".strip() \
+            first = goal.get("firstName", {}).get("default", "")
+            last_name = goal.get("lastName", {}).get("default", "")
+            scorer = (
+                f"{first} {last_name}".strip()
                 or goal.get("name", {}).get("default", "?")
+            )
             sid = goal.get("playerId")
             ta = goal.get("teamAbbrev")
             ta = ta.get("default") if isinstance(ta, dict) else ta
             tcolor = COLORS.get(ta, "#888")
             is_fin = sid in fin
             add_point(stats, sid, scorer, ta, "g", is_fin, goal.get("headshot", ""))
+
             ast_parts = []
             for a in goal.get("assists", []):
                 aid = a.get("playerId")
                 an = a["name"]["default"]
                 add_point(stats, aid, an, ta, "a", aid in fin)
                 ast_parts.append(fin_name(an, aid in fin))
-            ast = ", ".join(ast_parts) if ast_parts else "<span class='muted'>ei syöttäjiä</span>"
+            ast = ", ".join(ast_parts) if ast_parts else (
+                "<span class='muted'>ei syöttäjiä</span>"
+            )
+
             tag = {"pp": "YV", "sh": "AV"}.get(goal.get("strength", "ev"), "")
             if goal.get("goalModifier") == "empty-net":
                 tag = (tag + " TM").strip()
             tag_html = f"<em class='tag'>{tag}</em>" if tag else ""
             img = goal.get("headshot")
-            face = f"<img class='face' src='{esc(img)}' alt='' loading='lazy' onerror=\"this.style.visibility='hidden'\">" if img else "<span class='face'></span>"
-            if isinstance(goal.get("awayScore"), int) and isinstance(goal.get("homeScore"), int):
+            face = (
+                f"<img class='face' src='{esc(img)}' alt='' loading='lazy' "
+                "onerror=\"this.style.visibility='hidden'\">"
+                if img else "<span class='face'></span>"
+            )
+
+            if isinstance(goal.get("awayScore"), int) and isinstance(
+                goal.get("homeScore"), int
+            ):
                 ra, rh = goal["awayScore"], goal["homeScore"]
+
             items.append(
                 f"<li class='goal{' finrow' if is_fin else ''}' style='--tc:{tcolor}'>"
                 f"<div class='when'>{esc(goal.get('timeInPeriod', ''))}</div>"
                 f"{face}"
-                f"<div class='what'><div class='scorer'>{fin_name(scorer, is_fin)}{tag_html}</div>"
-                f"<div class='ast'>Syöttäjät: {ast}</div></div>"
-                f"<div class='running'><span>{esc(ta or '')}</span><b>{goal.get('awayScore', '')}–{goal.get('homeScore', '')}</b></div></li>"
+                f"<div class='what'><div class='scorer'>{fin_name(scorer, is_fin)}"
+                f"{tag_html}</div><div class='ast'>Syöttäjät: {ast}</div></div>"
+                f"<div class='running'><span>{esc(ta or '')}</span>"
+                f"<b>{esc(goal.get('awayScore', ''))}–"
+                f"{esc(goal.get('homeScore', ''))}</b></div></li>"
             )
-        body = "<ul class='goals'>" + "".join(items) + "</ul>" if items else "<p class='nogoal'>Ei maaleja</p>"
-        parts.append(
-            f"<div class='period'><div class='per'><b>{esc(title)}</b><span>tilanne {ra}–{rh}</span></div>{body}</div>"
+
+        body = (
+            "<ul class='goals'>" + "".join(items) + "</ul>"
+            if items else "<p class='nogoal'>Ei maaleja</p>"
         )
+        parts.append(
+            f"<div class='period'><div class='per'><b>{esc(title)}</b>"
+            f"<span>tilanne {ra}–{rh}</span></div>{body}</div>"
+        )
+
     goals_html = "".join(parts) or "<p class='muted pad'>Ei maaleja.</p>"
     return (
-        f"<section class='game{' islive' if is_live else ''}' style='--ca:{ca};--ch:{ch}'>"
+        f"<section class='game{' islive' if is_live else ''}' "
+        f"style='--ca:{ca};--ch:{ch}'>"
         f"<header><div class='team'>{logo(away)}<span>{esc(team_name(away))}</span></div>"
-        f"<div class='score'><div class='num'>{away.get('score', 0)}<span>–</span>{home.get('score', 0)}</div>"
+        f"<div class='score'><div class='num'>{away_score}<span>–</span>{home_score}</div>"
         f"<div class='status'>{status}</div></div>"
         f"<div class='team'>{logo(home)}<span>{esc(team_name(home))}</span></div></header>"
         f"{extras}{goals_html}</section>"
@@ -230,11 +333,14 @@ def season_html(season, p):
     if not st:
         return ""
     gp = f" · {st['gamesPlayed']} ott." if st.get("gamesPlayed") is not None else ""
-    return f"<span class='season'>Kausi: <b>{st['points']} p</b> ({st.get('goals', 0)}+{st.get('assists', 0)}){gp}</span>"
+    return (
+        f"<span class='season'>Kausi: <b>{st['points']} p</b> "
+        f"({st.get('goals', 0)}+{st.get('assists', 0)}){gp}</span>"
+    )
 
 
 def load_season(players):
-    """Kauden pisteet pelaajille: ensin joukkueen kausitilastot (yksi haku/joukkue), tarvittaessa pelaajakohtainen haku."""
+    """Hakee kausipisteet joukkueen tilastoista tai pelaajan tiedoista."""
     teams, result = {}, {}
     for p in players:
         if p["id"] in result:
@@ -247,10 +353,16 @@ def load_season(players):
             except Exception as e:
                 print(f"Varoitus: kausitilastoja ei saatu joukkueelle {t}: {e}")
                 teams[t] = {}
+
         st = teams.get(t, {}).get(p["id"])
         if st is None:
             try:
-                st = get(f"/player/{p['id']}/landing").get("featuredStats", {}).get("regularSeason", {}).get("subSeason")
+                st = (
+                    get(f"/player/{p['id']}/landing")
+                    .get("featuredStats", {})
+                    .get("regularSeason", {})
+                    .get("subSeason")
+                )
             except Exception as e:
                 print(f"Varoitus: kausitilastoja ei saatu pelaajalle {p['name']}: {e}")
         if st and st.get("points") is not None:
@@ -261,32 +373,51 @@ def load_season(players):
 def player_box(title, sub, players, empty, cls, season=None):
     if not players:
         return f"<section class='{cls}'><h2>{title}</h2><p class='muted'>{empty}</p></section>"
+
     players = sorted(players, key=lambda p: (-(p["g"] + p["a"]), -p["g"], p["name"]))
     cards = []
     for p in players:
-        url = p["img"] or (f"https://assets.nhle.com/mugs/nhl/latest/{p['team']}/{p['id']}.png" if p["team"] else "")
-        face = f"<img class='face big' src='{esc(url)}' alt='' loading='lazy' onerror=\"this.style.visibility='hidden'\">" if url else "<span class='face big'></span>"
+        url = p["img"] or (
+            f"https://assets.nhle.com/mugs/nhl/latest/{p['team']}/{p['id']}.png"
+            if p["team"] else ""
+        )
+        face = (
+            f"<img class='face big' src='{esc(url)}' alt='' loading='lazy' "
+            "onerror=\"this.style.visibility='hidden'\">"
+            if url else "<span class='face big'></span>"
+        )
         cards.append(
             f"<div class='pcard' style='--tc:{COLORS.get(p['team'], '#888')}'>{face}"
-            f"<div><b>{fin_name(p['name'], p['fin'])}</b><span class='muted'>{esc(p['team'] or '')}</span>{season_html(season, p)}</div>"
-            f"<div class='pts'><strong>{p['g'] + p['a']}</strong><span>{p['g']}+{p['a']}</span></div></div>"
+            f"<div><b>{fin_name(p['name'], p['fin'])}</b>"
+            f"<span class='muted'>{esc(p['team'] or '')}</span>{season_html(season, p)}</div>"
+            f"<div class='pts'><strong>{p['g'] + p['a']}</strong>"
+            f"<span>{p['g']}+{p['a']}</span></div></div>"
         )
-    return f"<section class='{cls}'><h2>{title} <small>{sub}</small></h2><div class='pgrid'>{''.join(cards)}</div></section>"
+    return (
+        f"<section class='{cls}'><h2>{title} <small>{sub}</small></h2>"
+        f"<div class='pgrid'>{''.join(cards)}</div></section>"
+    )
 
 
 def goalie_box(shutouts):
     if not shutouts:
         return "<section class='stars'><h2>Nollapelit</h2><p class='muted'>Ei nollapelejä.</p></section>"
+
     cards = []
     for p in sorted(shutouts, key=lambda p: (-p["sv"], p["name"])):
         url = f"https://assets.nhle.com/mugs/nhl/latest/{p['team']}/{p['id']}.png"
         cards.append(
             f"<div class='pcard' style='--tc:{COLORS.get(p['team'], '#888')}'>"
-            f"<img class='face big' src='{esc(url)}' alt='' loading='lazy' onerror=\"this.style.visibility='hidden'\">"
-            f"<div><b>{fin_name(p['name'], p['fin'])}</b><span class='muted'>{esc(p['team'])} · {pct_text(p['sv'], p['sa'])}</span></div>"
+            f"<img class='face big' src='{esc(url)}' alt='' loading='lazy' "
+            "onerror=\"this.style.visibility='hidden'\">"
+            f"<div><b>{fin_name(p['name'], p['fin'])}</b>"
+            f"<span class='muted'>{esc(p['team'])} · {pct_text(p['sv'], p['sa'])}</span></div>"
             f"<div class='pts'><strong>{p['sv']}</strong><span>torjuntaa</span></div></div>"
         )
-    return f"<section class='stars'><h2>Nollapelit <small>maalivahdit ja torjunnat</small></h2><div class='pgrid'>{''.join(cards)}</div></section>"
+    return (
+        "<section class='stars'><h2>Nollapelit <small>maalivahdit ja torjunnat</small></h2>"
+        f"<div class='pgrid'>{''.join(cards)}</div></section>"
+    )
 
 
 CSS = """
@@ -340,30 +471,47 @@ def main():
     args = ap.parse_args()
 
     live_states = ("LIVE", "CRIT")
-    games = [g for g in get(f"/score/{args.date}").get("games", []) if g.get("gameState") in live_states + ("OFF", "FINAL")]
-    games.sort(key=lambda g: 0 if g.get("gameState") in live_states else 1)  # käynnissä olevat ensin
-    cache, stats, shutouts = {}, {}, []
-    cards = "".join(game_html(g, cache, stats, shutouts) for g in games) or "<p class='muted'>Ei pelattuja otteluita tälle päivälle.</p>"
+    games = [
+        g for g in get(f"/score/{args.date}").get("games", [])
+        if g.get("gameState") in live_states + ("OFF", "FINAL")
+    ]
+    games.sort(key=lambda g: 0 if g.get("gameState") in live_states else 1)
+
+    cache, stats, shutouts, results = {}, {}, [], []
+    cards = "".join(
+        game_html(g, cache, stats, shutouts, results) for g in games
+    ) or "<p class='muted'>Ei pelattuja otteluita tälle päivälle.</p>"
+
     allp = list(stats.values())
     fin_players = [p for p in allp if p["fin"]]
     star_players = [p for p in allp if p["g"] + p["a"] >= 3]
     season = load_season(fin_players + star_players)
-    boxes = player_box("Suomalaiset yöllä", "maalit + syötöt", fin_players,
-                       "Ei suomalaisten maaleja tai syöttöjä.", "fins", season)
-    boxes += player_box("Yön tehomiehet", "vähintään 3 pistettä", star_players,
-                        "Kukaan ei tehnyt 3 pistettä.", "stars", season)
+    boxes = player_box(
+        "Suomalaiset yöllä", "maalit + syötöt", fin_players,
+        "Ei suomalaisten maaleja tai syöttöjä.", "fins", season,
+    )
+    boxes += player_box(
+        "Yön tehomiehet", "vähintään 3 pistettä", star_players,
+        "Kukaan ei tehnyt 3 pistettä.", "stars", season,
+    )
     boxes += goalie_box(shutouts)
+
+    results_body = "".join(results) or "<p class='muted'>Ei otteluita näytettäväksi.</p>"
+    boxes += f"<section class='stars'><h2>Otteluiden tulokset</h2>{results_body}</section>"
+
     d = datetime.strptime(args.date, "%Y-%m-%d")
     title = f"NHL · {WEEKDAYS[d.weekday()]} {d.day}.{d.month}.{d.year}"
     now = datetime.now(ZoneInfo("Europe/Helsinki")).strftime("%-d.%-m. klo %H.%M")
     page = (
-        f"<!doctype html><html lang='fi'><head><meta charset='utf-8'>"
+        "<!doctype html><html lang='fi'><head><meta charset='utf-8'>"
         f"<meta name='viewport' content='width=device-width,initial-scale=1'><title>{title}</title>"
         f"<style>{CSS}</style></head><body><main>"
         f"<div class='top'><h1>{title}</h1><p class='sub'>Edellisen yön ottelut · päivitetty {now}</p>"
-        f"<p class='legend'><span class='fin'>Suomalainen<i>FIN</i></span> · YV ylivoima · AV alivoima · TM tyhjä maali · <span class='live'>Käynnissä</span> = ottelu kesken</p></div>"
+        "<p class='legend'><span class='fin'>Suomalainen<i>FIN</i></span> · YV ylivoima · "
+        "AV alivoima · TM tyhjä maali · <span class='live'>Käynnissä</span> = ottelu kesken</p></div>"
         f"{boxes}{cards}</main></body></html>"
     )
+
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(page)
     print(f"Valmis: {args.out} ({len(games)} ottelua, {args.date})")
